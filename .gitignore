@@ -1,0 +1,16 @@
+# Dependencies and generated output
+/node_modules/
+/coverage/
+/dist/
+*.vsix
+
+# Local logs and OS metadata
+*.log
+.DS_Store
+
+# Local environment, credentials, and tool settings
+.env*
+/cookies.json
+/credentials.json
+/.claude/
+/.vscode/*.local.json

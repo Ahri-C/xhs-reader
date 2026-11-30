@@ -1,0 +1,37 @@
+{
+  "name": "xhs-reader",
+  "displayName": "xhs reader",
+  "description": "在 VS Code 中阅读小红书：推荐、搜索、笔记和评论，图片按需加载。",
+  "version": "0.1.2",
+  "publisher": "local-tools",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ahri-C/xhs-reader.git"
+  },
+  "homepage": "https://github.com/Ahri-C/xhs-reader#readme",
+  "bugs": { "url": "https://github.com/Ahri-C/xhs-reader/issues" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "main": "./src/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "xhsReader.open", "title": "打开阅读面板", "category": "xhs reader" },
+      { "command": "xhsReader.importCookie", "title": "导入 Cookie 登录", "category": "xhs reader" },
+      { "command": "xhsReader.logout", "title": "退出登录", "category": "xhs reader" }
+    ],
+    "viewsContainers": {
+      "activitybar": [{ "id": "xhsReader", "title": "xhs reader", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "xhsReader": [{ "type": "webview", "id": "xhsReader.feed", "name": "xhs reader" }]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node scripts/check.js",
+    "package:files": "node scripts/package.js --list",
+    "package": "npm run check && npm test && node scripts/package.js",
+    "package:check": "node scripts/check-vsix.js"
+  }
+}
