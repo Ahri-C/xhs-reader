@@ -23,16 +23,25 @@ class SessionStore {
       // Invalidate synchronously, before a pending read/HTTP response can be accepted.
       this.invalidate();
       void this.enqueue(() => this.lock(async () => {
-        const cookie = await this.readCommitted();
-        if (!this.disposed) this.onSession({ hasCookie: Boolean(cookie) });
+        this.publishState(Boolean(await this.readCommitted()));
       })).catch(() => {});
     });
+  }
+
+  publishState(hasCookie) {
+    if (this.disposed) return;
+    // Both the mutation and SecretStorage notification can publish this commit.
+    // A new generation still invalidates account data even if the flag is unchanged.
+    const previous = this.publishedSession;
+    if (previous?.generation === this.generation && previous.hasCookie === hasCookie) return;
+    this.publishedSession = { generation: this.generation, hasCookie };
+    this.onSession({ hasCookie });
   }
 
   invalidate() {
     this.generation++;
     this.onInvalidate();
-    if (!this.disposed) this.onSession({ hasCookie: false });
+    this.publishState(false);
   }
 
   enqueue(operation) {
@@ -79,8 +88,11 @@ class SessionStore {
   }
 
   async publishSession() {
-    const cookie = await this.getCookie();
-    if (!this.disposed) this.onSession({ hasCookie: Boolean(cookie) });
+    await this.queue;
+    return this.lock(async () => {
+      const cookie = await this.readCommitted();
+      this.publishState(Boolean(cookie));
+    });
   }
 
   async save(input) {
@@ -119,12 +131,13 @@ class SessionStore {
     const session = this.qrFactory(
       emit,
       async header => {
+        let committed = false;
         try {
-          await this.mutate(async () => {
-            if (!current()) return;
+          committed = await this.mutate(async () => {
+            if (!current()) return false;
             const parsed = parseCookieInput(header);
             const previous = await this.readCommitted();
-            if (!current()) return;
+            if (!current()) return false;
             this.invalidate();
             await this.secrets.store(COOKIE_KEY, parsed.header);
             // The shared write lock remains held through rollback. Another
@@ -132,15 +145,16 @@ class SessionStore {
             if (!current()) {
               if (previous) await this.secrets.store(COOKIE_KEY, previous);
               else await this.secrets.delete(COOKIE_KEY);
-              return;
+              return false;
             }
             this.qr = undefined;
-            if (!this.disposed) this.onSession({ hasCookie: true });
-            emit({ status: 'success', message: '登录成功。' });
+            return true;
           });
         } finally {
+          // Publish the committed account before the Webview resumes reading.
           await this.publishSession().catch(() => {});
         }
+        if (committed) emit({ status: 'success', message: '登录成功。' });
       },
     );
     this.qr = session;

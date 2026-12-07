@@ -283,9 +283,22 @@ test('stop for an older QR attempt cannot cancel a newer attempt', async () => {
   assert.equal(cancelled, before); assert.equal(provider.session.qrAttemptId, 'new-2'); provider.dispose();
 });
 
-test('initial comments use a fresh token returned in the note detail', async () => {
-  let received;
-  const {provider} = setup(() => ({note: async () => ({...note, xsecToken: 'fresh-token'}), comments: async (id, token) => {received = token; return {comments: []};}}));
-  await provider.openNote({noteId: 'note123', xsecToken: ''});
-  assert.equal(received, 'fresh-token'); provider.dispose();
+test('detail publishes without starting comments and supplies the token for the separate request', async () => {
+  for (const detailToken of ['fresh-token', '']) {
+    let received;
+    const {provider, sidebar} = setup(() => ({
+      note: async () => ({id: note.id, title: note.title, xsecToken: detailToken}),
+      comments: async (id, token) => {received = {id, token}; return {comments: []};},
+    }));
+    try {
+      await request(provider, sidebar, 'open-1', 'openNote', {noteId: note.id, xsecToken: 'opening-token'});
+      const detail = sidebar.messages.find(message => message.event === 'note').data;
+      assert.equal(detail.title, note.title);
+      assert.equal(detail.xsecToken, detailToken || 'opening-token');
+      assert.equal(detail.comments, undefined);
+      assert.equal(received, undefined);
+      await request(provider, sidebar, 'comments-1', 'comments', {noteId: detail.id, xsecToken: detail.xsecToken});
+      assert.deepEqual(received, {id: note.id, token: detailToken || 'opening-token'});
+    } finally {provider.dispose();}
+  }
 });

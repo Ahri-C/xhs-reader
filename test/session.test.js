@@ -93,8 +93,23 @@ test('own SecretStorage events do not cancel a successful QR login', async () =>
     (event, completed) => {success = completed; return {start: async () => {}, dispose() {}};});
   await store.getCookie(); await store.startQr(); await success(cookieB); await store.queue;
   assert.equal(await store.getCookie(), cookieB);
-  assert.ok(events.some(event => event.login?.status === 'success'));
-  assert.equal(events.at(-1).session.hasCookie, true); store.dispose();
+  assert.equal(events.at(-1).login?.status, 'success');
+  assert.equal(events.filter(event => event.session?.hasCookie).length, 1);
+  assert.equal(events.at(-2).session?.hasCookie, true);
+  store.dispose();
+});
+
+test('manual save publishes the committed state once before acknowledging success', async () => {
+  const events = [];
+  const store = new SessionStore(memorySecrets(), data => events.push(data), () => {});
+  try {
+    assert.equal((await store.save(cookieA)).hasCookie, true);
+    assert.equal(events.at(-1).hasCookie, true);
+    await store.queue;
+    assert.equal(events.filter(event => event.hasCookie).length, 1);
+    await store.save(cookieB);
+    assert.equal(events.filter(event => event.hasCookie).length, 2);
+  } finally {store.dispose();}
 });
 
 test('QR cancellation during keychain write restores the previous account and its visibility', async () => {

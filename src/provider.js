@@ -168,19 +168,9 @@ class ReaderProvider {
     const document = this.documents.get(webview);
     if (!document || this.disposed) throw new ReaderError('请重新打开侧栏阅读器。', 'network');
     let generation;
-    const detail = await this.withClient(async (client, assertCurrent) => {
+    const detail = await this.withClient(async client => {
       const note = await client.note(args.noteId, args.xsecToken);
-      assertCurrent();
-      if (generation !== this.noteGeneration) return note;
-      try {
-        const page = await client.comments(args.noteId, note.xsecToken || args.xsecToken);
-        note.comments = page.comments;
-        note.commentsCursor = page.cursor;
-        note.commentsHasMore = page.hasMore;
-      } catch (error) {
-        note.commentsError = publicError(error).message;
-      }
-      return note;
+      return { ...note, xsecToken: note.xsecToken || args.xsecToken };
     }, controller => {
       generation = ++this.noteGeneration;
       this.noteController?.abort();

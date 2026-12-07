@@ -11,8 +11,7 @@ templates. The signing primitives and original defaults are retained. Its
 was checked and contains no standalone license or copyright notice file, and its
 manifest lists no source repository. Publisher attribution: FelixMoon. The
 MIT metadata is evidence of the declared license, but does not establish the
-complete copyright notice for the JavaScript adapter. Confirm the notice with
-the publisher before publicly redistributing the adapter.
+complete copyright notice for the JavaScript adapter.
 
 Source package: https://marketplace.visualstudio.com/items?itemName=FelixMoon.xhs-fish
 

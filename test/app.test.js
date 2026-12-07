@@ -9,7 +9,7 @@ class Element {
   constructor(tag = 'div', document) {
     this.tag = tag; this.ownerDocument = document; this.children = []; this.dataset = {}; this.attributes = new Map(); this.listeners = new Map();
     this.classList = {toggle() {}}; this._text = ''; this.value = ''; this.hidden = false; this.disabled = false; this.open = false;
-    this.paused = 0; this.loads = 0; this.plays = 0;
+    this.paused = 0; this.loads = 0; this.plays = 0; this.style = {}; this.offsetHeight = 30;
   }
   get isConnected() {return this.root === true || Boolean(this.parent?.isConnected);}
   set textContent(value) {this.replaceChildren(); this._text = String(value);}
@@ -22,6 +22,12 @@ class Element {
   addEventListener(type, listener) {this.listeners.set(type, listener);}
   dispatch(type, event = {}) {event.preventDefault ||= () => {}; return this.listeners.get(type)?.({...event, target: this});}
   click() {if (!this.disabled && this.isConnected) return this.dispatch('click');}
+  getBoundingClientRect() {
+    if (this.id === 'app-header') return {top: 0, bottom: 40};
+    const top = this.ownerDocument.titlePositions?.[this.dataset.noteId];
+    const viewportTop = top === undefined ? 80 : top - this.ownerDocument.window.scrollY;
+    return {top: viewportTop, bottom: viewportTop + 20};
+  }
   setAttribute(key, value) {this.attributes.set(key, String(value));}
   getAttribute(key) {return this.attributes.get(key) ?? null;}
   removeAttribute(key) {this.attributes.delete(key);}
@@ -32,6 +38,7 @@ class Element {
     return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...child.querySelectorAll(selector)]);
   }
   contains(node) {return node === this || this.children.some(child => child.contains(node));}
+  matches(selector) {return selector === ':focus-visible' && this.focusVisible === true;}
   focus() {
     if (!this.isConnected || this.ownerDocument.activeElement === this) return;
     this.ownerDocument.activeElement?.dispatch('blur');
@@ -71,7 +78,8 @@ function app({start = false, observe = false} = {}) {
     if (!['input', 'br', 'img', 'meta'].includes(tag)) stack.push(node);
   }
   nodes.get('sort').value = 'general'; nodes.get('note-type').value = '0';
-  const window = {scrollY: 0, scrollTo(_x, y) {this.scrollY = y;}, addEventListener(type, listener) {events.set(type, listener);}, dispatch(type, event = {}) {return events.get(type)?.(event);}};
+  const window = {scrollY: 0, innerHeight: 600, scrollTo(_x, y) {this.scrollY = Math.max(0, y);}, addEventListener(type, listener) {events.set(type, listener);}, dispatch(type, event = {}) {return events.get(type)?.(event);}};
+  document.window = window;
   const context = {
     document, URL, Intl, console,
     setTimeout(fn, delay) {const id = ++timerId; timers.set(id, {fn, delay}); return id;}, clearTimeout(id) {timers.delete(id);},
@@ -288,19 +296,15 @@ test('old QR cancellation and success events cannot disable or login a new attem
   assert.equal(ui.document.getElementById('login-dialog').open,true);
 });
 
-test('shared compact list layout and image previews stay viewport bounded without cropping', () => {
+test('explorer-style rows use theme colors and image previews stay viewport bounded without cropping', () => {
   const css = fs.readFileSync(path.join(__dirname, '../media/app.css'), 'utf8');
-  const card = css.match(/\.note-card\s*\{([^}]+)\}/)[1];
-  assert.match(card, /padding:\s*8px 0/);
-  assert.match(card, /minmax\(0, 1fr\)/);
-  assert.match(card, /"metrics cover"/);
-  assert.match(css, /\.note-card > \.note-metrics\s*\{[^}]*margin-top:\s*0/);
-  assert.match(css, /\.note-title\s*\{[^}]*line-height:\s*1\.45/);
-  const ui = app(); readyList(ui);
-  assert.ok(imageTrigger(ui, '查看封面'));
-  assert.match(get(ui, 'note-list').textContent, /TEST_TITLE/);
-  assert.match(get(ui, 'note-list').textContent, /评论/);
-  assert.equal(ui.document.requests.length, 0);
+  const row = css.match(/\.note-row\s*\{([^}]+)\}/)[1];
+  assert.match(row, /flex-direction:\s*column/);
+  assert.doesNotMatch(row, /border/);
+  assert.match(css, /\.note-row:hover\s*\{[^}]*--vscode-list-hoverBackground/);
+  assert.match(css, /\.note-row:focus-within\s*\{[^}]*--vscode-list-focusBackground/);
+  assert.match(css, /\.note-title-label\s*\{[^}]*-webkit-line-clamp:\s*2/);
+  assert.match(css, /\.note-row-meta\s*\{[^}]*padding-inline-start:\s*var\(--note-label-inset\)/);
   const preview = css.match(/\.image-preview\s*\{([^}]+)\}/)[1];
   assert.match(preview, /width:\s*min\(320px, calc\(100vw - 28px\)\)/);
   assert.match(preview, /pointer-events:\s*none/);
@@ -308,16 +312,18 @@ test('shared compact list layout and image previews stay viewport bounded withou
   assert.match(css, /\.image-preview img\s*\{[^}]*object-fit:\s*contain/);
 });
 
-test('search filter CSS reserves unwrapped label widths and keeps narrow-sidebar stacked controls', () => {
+test('search uses a themed input with an inline submit and wraps filters as groups', () => {
   const css = fs.readFileSync(path.join(__dirname, '../media/app.css'), 'utf8');
-  const label = css.match(/\.search-filters label\s*\{([^}]+)\}/)[1];
-  assert.match(label, /display:\s*grid/);
-  assert.match(label, /grid-template-columns:\s*max-content minmax\(0, 1fr\)/);
-  assert.match(label, /flex:\s*1/);
-  assert.match(label, /white-space:\s*nowrap/);
-  const narrow = css.slice(css.indexOf('@media (max-width: 310px)'));
-  assert.match(narrow, /\.search-filters label\s*\{[^}]*display:\s*block/);
-  assert.match(narrow, /\.search-filters select\s*\{[^}]*display:\s*block/);
+  assert.match(css, /\.search-line\s*\{[^}]*--vscode-input-background/);
+  assert.match(css, /\.search-line:focus-within\s*\{[^}]*--vscode-focusBorder/);
+  assert.match(css, /\.search-filters\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.search-filters label\s*\{[^}]*white-space:\s*nowrap/);
+  const ui = app();
+  const submit = get(ui, 'search-form').querySelector('.search-submit');
+  assert.equal(submit.getAttribute('type'), 'submit');
+  assert.equal(submit.getAttribute('aria-label'), '搜索笔记');
+  assert.equal(submit.parent, get(ui, 'keyword').parent);
+  for (const id of ['sort', 'note-type']) assert.equal(get(ui, id).tag, 'select');
 });
 
 test('header stays at viewport top with an opaque background while reading', () => {
@@ -973,13 +979,13 @@ for (const view of ['feed', 'search']) {
       assert.equal(get(ui, 'note-list').children[0], card);
       assert.equal(get(ui, 'image-dialog').open, true); assert.equal(image.src, images[0]);
       assert.doesNotMatch(get(ui, 'note-list').textContent, /INACTIVE_CARD/);
-      assert.doesNotMatch(get(ui, 'list-status').textContent, /INACTIVE_ERROR/);
+      assert.doesNotMatch(get(ui, 'list-bottom').textContent, /INACTIVE_ERROR/);
       get(ui, 'image-close').click();
       const sent = ui.sent.length; get(ui, `${view}-tab`).click(); assert.equal(ui.sent.length, sent);
       assert.equal(ui.state.list, owner); assert.equal(owner.page, ok ? 3 : 2);
       assert.equal(owner.cursor, ok ? 'owner-next' : 'saved-cursor');
       if (ok) assert.match(get(ui, 'note-list').textContent, /INACTIVE_CARD/);
-      else assert.match(get(ui, 'list-status').textContent, /INACTIVE_ERROR/);
+      else assert.match(get(ui, 'list-bottom').textContent, /INACTIVE_ERROR/);
       get(ui, 'list-more').click();
       const next = ui.sent.at(-1); assert.equal(next.command, view);
       if (view === 'search') assert.equal(next.args.page, ok ? 4 : 3);
@@ -989,6 +995,20 @@ for (const view of ['feed', 'search']) {
     });
   }
 }
+
+test('search explains what to do before a query and after an empty result', async () => {
+  const ui = app(); readyList(ui);
+  ui.state.query.keyword = '';
+  get(ui, 'search-tab').click();
+  assert.match(get(ui, 'list-empty').textContent, /输入关键词后按 Enter/);
+  const request = search(ui, '没有结果');
+  assert.equal(get(ui, 'list-empty').hidden, true);
+  assert.equal(get(ui, 'list-status').textContent, '正在搜索…');
+  pageReply(ui, request, [], ''); await ui.tick();
+  assert.equal(get(ui, 'list-status').textContent, '');
+  assert.equal(get(ui, 'list-empty').hidden, false);
+  assert.match(get(ui, 'list-empty').textContent, /未找到匹配的笔记/);
+});
 
 test('explicit refresh and new search reset only the owning tab and reject late replaced queries', async () => {
   const ui = app(); readyList(ui); const feed = ui.state.list;
@@ -1002,8 +1022,10 @@ test('explicit refresh and new search reset only the owning tab and reject late 
   assert.equal(ui.state.lists.feed, feed); assert.equal(feed.cursor, 'saved-cursor');
   ui.window.scrollY = 240; get(ui, 'refresh').click(); const refresh = ui.sent.at(-1);
   assert.equal(refresh.command, 'search'); assert.equal(refresh.args.keyword, '新查询'); assert.equal(refresh.args.page, 1);
-  assert.equal(ui.window.scrollY, 0); assert.equal(ui.state.lists.feed, feed);
+  assert.equal(ui.window.scrollY, 240); assert.equal(ui.state.lists.feed, feed);
+  assert.equal(ui.state.list, resultList); assert.match(get(ui, 'note-list').textContent, /CURRENT_RESULT/);
   listReply(ui, refresh, 'REFRESHED_SEARCH'); await ui.tick();
+  assert.equal(ui.window.scrollY, 0);
   const refreshedSearch = ui.state.list;
   get(ui, 'feed-tab').click(); get(ui, 'refresh').click(); const feedRefresh = ui.sent.at(-1);
   assert.equal(feedRefresh.command, 'feed'); assert.equal(feedRefresh.args.cursor, '');
@@ -1116,25 +1138,74 @@ test('search keeps sparsely populated metrics truthful and does not invent missi
   const result = await client.search(request.args.keyword, request.args);
   ui.send({id: request.id, ok: true, result}); await ui.tick();
   const [sparse, complete] = get(ui, 'note-list').children;
-  assert.equal(sparse.querySelector('.note-metrics').textContent, '12 赞— 收藏— 评论');
+  assert.equal(sparse.querySelector('.note-metrics').textContent, '12 赞');
   assert.equal(complete.querySelector('.note-metrics').textContent, '8 赞0 收藏5 评论');
   assert.equal(imageTrigger(ui, '查看封面'), undefined);
   assert.deepEqual(ui.document.requests, []);
 });
 
-test('discover and search render equivalent compact card structure and identical missing-field fallbacks', () => {
+test('discover keeps the title separate from the author, optional likes and on-demand cover', () => {
   const ui = app(); readyList(ui);
-  const fixture = {...note, title: '统一完整标题', author: '', authorId: 'author123', cover: images[0], likedCount: '1.2万', collectedCount: '', commentCount: 0};
+  const fixture = {...note, type: 'video', title: '完整视频标题', author: '作者甲', authorId: 'author123', cover: images[0], likedCount: '1.2万', collectedCount: 7, commentCount: 0};
   ui.state.list.notes = [fixture]; ui.renderList();
-  const snapshot = node => ({tag: node.tag, className: node.className || '', text: node._text, children: node.children.map(snapshot)});
-  const feedCard = snapshot(get(ui, 'note-list').children[0]);
-  assert.match(get(ui, 'note-list').textContent, /未知作者/);
-  assert.equal(get(ui, 'note-list').querySelector('.note-metrics').textContent, '1.2万 赞— 收藏0 评论');
-  get(ui, 'search-tab').click(); ui.state.list.notes = [fixture]; ui.renderList();
-  assert.deepEqual(snapshot(get(ui, 'note-list').children[0]), feedCard);
-  assert.equal(get(ui, 'note-list').className, 'note-list'); assert.equal(ui.document.requests.length, 0);
-  ui.state.list.notes = [{...fixture, cover: '', title: ''}]; ui.renderList();
-  assert.match(get(ui, 'note-list').textContent, /无标题笔记/); assert.equal(imageTrigger(ui, '查看封面'), undefined);
+  const row = get(ui, 'note-list').children[0];
+  assert.equal(row.className, 'note-row');
+  assert.deepEqual(row.children.map(node => node.className), ['note-title', 'note-row-meta']);
+  assert.deepEqual(row.children[1].children.map(node => node.className), ['author-button', 'note-metrics', 'image-button-wrap']);
+  const title = row.querySelector('.note-title');
+  assert.equal(title.title, undefined);
+  assert.equal(title.getAttribute('aria-label'), '完整视频标题（视频）');
+  assert.ok(title.querySelector('.video-kind'));
+  assert.equal(row.querySelector('.author-button').textContent, '作者甲');
+  assert.equal(row.querySelector('.note-metrics').textContent, '1.2万 赞');
+  assert.ok(imageTrigger(ui, '查看封面').querySelector('.cover-icon'));
+  assert.deepEqual(ui.document.requests, []);
+  ui.state.list.notes = [{...fixture, author: '', authorId: '', cover: '', title: '', likedCount: ''}]; ui.renderList();
+  const fallback = get(ui, 'note-list').children[0];
+  assert.match(fallback.textContent, /无标题笔记.*未知作者/);
+  assert.equal(fallback.querySelector('.author-button').tag, 'span');
+  assert.equal(fallback.querySelector('.note-metrics'), null);
+  assert.equal(imageTrigger(ui, '查看封面'), undefined);
+  ui.setNote(fixture);
+  assert.equal(get(ui, 'detail-content').querySelector('.detail-metrics').textContent, '1.2万 赞7 收藏0 评论');
+});
+
+test('truncated titles show their complete text immediately on hover or keyboard focus', () => {
+  const ui = app(); readyList(ui);
+  const title = get(ui, 'note-list').querySelector('.note-title');
+  const label = title.querySelector('.note-title-label');
+  const hint = get(ui, 'note-title-hint');
+  label.clientHeight = 36; label.scrollHeight = 36;
+  title.dispatch('mouseenter'); assert.equal(hint.hidden, true);
+  label.scrollHeight = 54;
+  title.dispatch('mouseenter');
+  assert.equal(hint.hidden, false); assert.equal(hint.textContent, note.title);
+  assert.equal(hint.style.top, '104px');
+  title.dispatch('mouseleave'); assert.equal(hint.hidden, true);
+  label.getBoundingClientRect = () => ({top: 564, bottom: 600});
+  title.focusVisible = true; title.focus();
+  assert.equal(hint.hidden, false); assert.equal(hint.style.top, '530px');
+  ui.window.dispatch('keydown', {key: 'Escape'}); assert.equal(hint.hidden, true);
+  title.dispatch('mouseenter'); ui.window.dispatch('scroll'); assert.equal(hint.hidden, true);
+  title.dispatch('mouseenter'); ui.renderList();
+  assert.equal(hint.hidden, true); assert.equal(hint.textContent, '');
+  title.dispatch('mouseenter'); assert.equal(hint.hidden, true);
+});
+
+test('open-original icon lives in the sticky header and hides outside a note with an official URL', () => {
+  const ui = app(); readyList(ui);
+  const source = get(ui, 'open-source');
+  assert.equal(source.getAttribute('aria-label'), '在浏览器打开原文');
+  assert.ok(source.querySelector('svg'));
+  assert.ok(get(ui, 'app-header').contains(source));
+  assert.equal(get(ui, 'note-view').contains(source), false);
+  assert.equal(source.hidden, true);
+  ui.setNote({...note, url: 'https://edith.xiaohongshu.com/explore/note123'});
+  assert.equal(source.hidden, true);
+  source.click(); assert.equal(ui.sent.length, 0);
+  ui.setNote(note); assert.equal(source.hidden, false);
+  source.click(); assert.equal(ui.sent.at(-1).command, 'openExternal');
+  get(ui, 'note-back').click(); assert.equal(source.hidden, true);
 });
 
 const origins = ['feed', 'search', 'author'];
@@ -1225,7 +1296,8 @@ for (const view of origins) {
     ui.send({id: request.id, ok: false, error: {message: 'AUTO_PAGE_ERROR'}}); await ui.tick();
     const list = ui.state.list;
     assert.equal(list.busy, false); assert.equal(list.page, 2); assert.equal(list.cursor, 'saved-cursor');
-    assert.match(get(ui, 'list-status').textContent, /AUTO_PAGE_ERROR/);
+    assert.equal(get(ui, 'list-status').textContent, '');
+    assert.match(get(ui, 'list-bottom').textContent, /加载失败：AUTO_PAGE_ERROR/);
     assert.match(get(ui, 'list-more').textContent, /重试/); assert.equal(get(ui, 'list-more').disabled, false);
     for (const queued of ui.observers) queued.fire(); ui.runTimers(); await ui.tick(); assert.equal(ui.sent.length, 1);
     const retry = get(ui, 'list-more').click(); const fresh = ui.sent.at(-1); assertPageRequest(fresh, view);
@@ -1426,6 +1498,202 @@ for (const end of ['no-cursor', 'page-limit', 'item-limit']) {
     get(ui, 'note-next').dispatch('click'); assert.equal(ui.sent.length, 0);
   });
 }
+
+test('body renders before first comments and remains visible after a local retry or late comment response', async () => {
+  const ui = app(); readyList(ui);
+  const {comments, commentsHasMore, ...detail} = note;
+  ui.setNote({...detail, xsecToken: 'detail-token'});
+  const article = get(ui, 'detail-content').children[0];
+  assert.match(article.textContent, /TEST_BODY/);
+  assert.match(get(ui, 'comments-status').textContent, /正在读取评论/);
+  const first = ui.sent.at(-1);
+  assert.equal(first.command, 'comments');
+  assert.deepEqual({...first.args}, {noteId: note.id, xsecToken: 'detail-token', cursor: ''});
+  ui.send({id: first.id, ok: false, error: {message: 'COMMENT_FAILED'}}); await ui.tick();
+  assert.equal(get(ui, 'detail-content').children[0], article);
+  assert.match(get(ui, 'comments-status').textContent, /COMMENT_FAILED/);
+  get(ui, 'comments-more').click(); const retry = ui.sent.at(-1);
+  assert.equal(retry.command, 'comments'); assert.deepEqual({...retry.args}, {...first.args});
+  ui.setNote({...detail, id: 'next123', desc: 'NEXT_BODY'});
+  const current = ui.sent.at(-1);
+  ui.send({id: retry.id, ok: true, result: {comments}}); await ui.tick();
+  assert.doesNotMatch(get(ui, 'comment-list').textContent, /COMMENT_CANARY/);
+  assert.match(get(ui, 'detail-content').textContent, /NEXT_BODY/);
+  ui.send({id: current.id, ok: true, result: {comments: [{id: 'new-comment', content: 'CURRENT_COMMENT'}]}}); await ui.tick();
+  assert.match(get(ui, 'comment-list').textContent, /CURRENT_COMMENT/);
+});
+
+test('manual refresh shows toolbar progress immediately and clears a brief confirmation', async () => {
+  const ui = app(); readyList(ui);
+  const refresh = get(ui, 'refresh'); const status = get(ui, 'refresh-status');
+  ui.window.scrollY = 340; refresh.focus(); refresh.click();
+  const request = ui.sent.at(-1);
+  assert.equal(status.textContent, '正在刷新…');
+  assert.equal(refresh.dataset.refreshState, 'pending');
+  assert.equal(refresh.getAttribute('aria-disabled'), 'true');
+  assert.equal(ui.document.activeElement, refresh);
+  assert.equal(get(ui, 'list-status').textContent, ''); assert.equal(ui.window.scrollY, 340);
+  refresh.click(); assert.equal(ui.sent.length, 1);
+  pageReply(ui, request, [{...note}], ''); await ui.tick();
+  assert.equal(status.textContent, '已刷新');
+  assert.equal(refresh.dataset.refreshState, '');
+  assert.equal(refresh.getAttribute('aria-disabled'), 'false');
+  ui.runTimers(1800); assert.equal(status.textContent, '');
+});
+
+test('refresh feedback follows its list and makes no announcement on an inactive tab', async () => {
+  const ui = app(); readyList(ui);
+  const refresh = get(ui, 'refresh'); const status = get(ui, 'refresh-status');
+  refresh.click(); const request = ui.sent.at(-1);
+  get(ui, 'search-tab').click(); assert.equal(status.textContent, '');
+  get(ui, 'feed-tab').click(); assert.equal(status.textContent, '正在刷新…');
+  get(ui, 'search-tab').click();
+  pageReply(ui, request, [{...note}], ''); await ui.tick();
+  assert.equal(status.textContent, '');
+  get(ui, 'feed-tab').click(); assert.equal(status.textContent, '');
+});
+
+test('refresh in search before a query guides the user to the form without sending a request', () => {
+  const ui = app(); readyList(ui, 'search');
+  ui.state.query.keyword = '';
+  get(ui, 'refresh').click();
+  assert.equal(ui.sent.length, 0);
+  assert.equal(ui.document.activeElement, get(ui, 'keyword'));
+  assert.match(get(ui, 'notice').textContent, /提交搜索/);
+});
+
+for (const view of origins) {
+  test(`failed ${view} refresh retains cards, scroll and pagination`, async () => {
+    const ui = app({observe: true}); readyList(ui, view);
+    const list = ui.state.list;
+    const card = get(ui, 'note-list').children[0];
+    const observer = latestObserver(ui);
+    ui.window.scrollY = 340;
+    get(ui, 'refresh').click(); const request = ui.sent.at(-1);
+    assertPageRequest(request, view, 1, '');
+    assert.equal(ui.window.scrollY, 340);
+    assert.equal(get(ui, 'note-list').children[0], card);
+    ui.send({id: request.id, ok: false, error: {message: 'REFRESH_ERROR'}}); await ui.tick();
+    assert.equal(ui.state.list, list);
+    assert.equal(ui.window.scrollY, 340);
+    assert.equal(get(ui, 'note-list').children[0], card);
+    assert.equal(list.page, 2); assert.equal(list.cursor, 'saved-cursor');
+    assert.match(get(ui, 'notice').textContent, /已保留原列表.*REFRESH_ERROR/);
+    assert.equal(get(ui, 'refresh-status').textContent, '');
+    assert.equal(get(ui, 'refresh').getAttribute('aria-label'), '重试刷新当前列表');
+    assert.equal(get(ui, 'refresh').getAttribute('aria-disabled'), 'false');
+    observer.fire(); assert.equal(ui.sent.length, 1);
+    get(ui, 'list-more').click(); const more = ui.sent.at(-1);
+    assertPageRequest(more, view);
+    pageReply(ui, more, [{...note, id: 'more123'}], ''); await ui.tick();
+    assert.deepEqual(ids(list), [note.id, 'more123']);
+  });
+}
+
+test('failed new search clears old results and retries the submitted filters, not the current draft', async () => {
+  const ui = app(); readyList(ui, 'search');
+  const request = search(ui, '新查询');
+  assert.doesNotMatch(get(ui, 'note-list').textContent, /TEST_TITLE/);
+  ui.send({id: request.id, ok: false, error: {message: 'SEARCH_FAILED'}}); await ui.tick();
+  assert.equal(get(ui, 'list-more').hidden, false);
+  assert.equal(get(ui, 'list-more').textContent, '重试搜索');
+  assert.match(get(ui, 'list-status').textContent, /SEARCH_FAILED/);
+  get(ui, 'keyword').value = '草稿'; get(ui, 'sort').value = 'general'; get(ui, 'note-type').value = '1';
+  get(ui, 'list-more').click(); const retry = ui.sent.at(-1);
+  assert.equal(retry.command, 'search');
+  assert.deepEqual({...retry.args}, {keyword: '新查询', sort: 'time_descending', noteType: 2, page: 1});
+  listReply(ui, retry, 'RETRIED_RESULT'); await ui.tick();
+  assert.match(get(ui, 'note-list').textContent, /RETRIED_RESULT/);
+});
+
+for (const login of ['qr', 'manual']) {
+  for (const cancel of [false, true]) {
+    test(`${login} login ${cancel ? 'cancellation skips' : 'success resumes'} the submitted search once`, async () => {
+      const ui = app(); ui.state.initialized = true; ui.renderList();
+      get(ui, 'sort').value = 'time_descending'; get(ui, 'note-type').value = '2';
+      const qr = search(ui, '待登录搜索');
+      assert.equal(qr.command, 'qrStart'); assert.equal(get(ui, 'login-dialog').open, true);
+      get(ui, 'keyword').value = '未提交草稿'; get(ui, 'sort').value = 'general';
+      let save;
+      if (login === 'manual') {
+        get(ui, 'manual-tab').click(); get(ui, 'cookie-input').value = 'test credential';
+        save = get(ui, 'cookie-form').dispatch('submit');
+      }
+      const loginRequest = ui.sent.at(-1);
+      if (cancel) get(ui, 'login-dialog').dispatch('cancel');
+      ui.send({event: 'session', data: {hasCookie: false}});
+      ui.send({event: 'session', data: {hasCookie: true}});
+      const searches = () => ui.sent.filter(message => message.command === 'search');
+      assert.equal(searches().length, 0);
+      if (login === 'qr') {
+        for (let i = 0; i < 2; i++) ui.send({event: 'login', data: {...qr.args, status: 'success'}});
+      } else {
+        assert.equal(loginRequest.command, 'importCookie');
+        ui.send({id: loginRequest.id, ok: true, result: {hasCookie: true}}); await save;
+      }
+      assert.equal(get(ui, 'login-dialog').open, false);
+      assert.equal(searches().length, cancel ? 0 : 1);
+      if (!cancel) {
+        const resumed = searches()[0];
+        assert.deepEqual({...resumed.args}, {keyword: '待登录搜索', sort: 'time_descending', noteType: 2, page: 1});
+        listReply(ui, resumed, 'RESUMED'); await ui.tick();
+        assert.match(get(ui, 'note-list').textContent, /RESUMED/);
+        ui.send({event: 'session', data: {hasCookie: true}}); // A real account change still clears these results.
+        assert.doesNotMatch(get(ui, 'note-list').textContent, /RESUMED/);
+        assert.equal(searches().length, 1);
+      }
+    });
+  }
+}
+
+test('return locates the last displayed note, not a pending next note, and avoids a jump when visible', async () => {
+  for (const [targetTop, expected] of [[660, 438], [465, 417], [1400, 1352]]) {
+    const ui = app(); readyList(ui);
+    ui.document.titlePositions = {[note.id]: 500, 'viewed123': targetTop, 'pending123': 2600};
+    ui.state.list.notes.push({...note, id: 'viewed123'}, {...note, id: 'pending123'});
+    ui.window.scrollY = 438; ui.setNote(note);
+    const opening = get(ui, 'note-next').click(); const first = ui.sent.at(-1);
+    ui.send({event: 'note', data: {...note, id: 'viewed123'}});
+    ui.send({id: first.id, ok: true, result: {}}); await opening;
+    const pending = get(ui, 'note-next').click(); const second = ui.sent.at(-1);
+    assert.equal(second.args.noteId, 'pending123');
+    get(ui, 'note-back').click();
+    ui.send({event: 'note', data: {...note, id: 'pending123'}});
+    ui.send({id: second.id, ok: true, result: {}}); await pending;
+    assert.equal(ui.window.scrollY, expected);
+    assert.equal(ui.document.activeElement.dataset.noteId, 'viewed123');
+  }
+});
+
+test('return from the first note on the next page locates the newly appended card', async () => {
+  const ui = app(); readyList(ui);
+  ui.document.titlePositions = {'appended123': 1400};
+  ui.window.scrollY = 320; ui.setNote(note);
+  const navigation = get(ui, 'note-next').click(); const page = ui.sent.at(-1);
+  const appended = {...note, id: 'appended123'};
+  pageReply(ui, page, [appended], ''); await ui.tick();
+  const opening = ui.sent.at(-1);
+  ui.send({event: 'note', data: appended}); ui.send({id: opening.id, ok: true, result: {}}); await navigation;
+  get(ui, 'note-back').click();
+  assert.equal(ui.window.scrollY, 1352);
+  assert.equal(ui.document.activeElement.dataset.noteId, appended.id);
+});
+
+test('a refresh that completes during detail leaves the detail scroll and falls back to the saved list position', async () => {
+  const ui = app(); readyList(ui);
+  ui.document.titlePositions = {[note.id]: 1400};
+  ui.window.scrollY = 438;
+  const prior = ui.state.list;
+  get(ui, 'refresh').click(); const refresh = ui.sent.at(-1);
+  ui.setNote(note); ui.window.scrollY = 1600;
+  pageReply(ui, refresh, [{...note, title: 'REFRESHED'}], ''); await ui.tick();
+  assert.notEqual(ui.state.list, prior);
+  assert.equal(ui.window.scrollY, 1600);
+  get(ui, 'note-back').click();
+  assert.equal(ui.window.scrollY, 438);
+  assert.match(get(ui, 'note-list').textContent, /REFRESHED/);
+  assert.equal(ui.document.activeElement.dataset.noteId, undefined);
+});
 
 test('fromNote list paging is restricted to the matching, unreplaced detail source and cannot reset', async () => {
   const ui = app(); readyList(ui); const list = ui.state.list;

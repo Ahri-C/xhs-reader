@@ -21,11 +21,9 @@
 使用 Node.js 22+；构建工具固定为 `@vscode/vsce@4.1.0`，通过 `npx` 使用，不加入运行依赖。首次下载可能需要联网。
 
 ```sh
-npm run check
-npm test
-npm run package:files
 npm run package
-npm run package:check -- dist/xhs-reader-<版本>.vsix
+# 如需单独复查，传入生成的 VSIX 路径，例如：
+npm run package:check -- dist/xhs-reader-0.2.0.vsix
 ```
 
 构建策略：
@@ -41,12 +39,17 @@ Cookie 来自 VS Code SecretStorage，扫码和阅读数据位于运行时内存
 
 安装使用扩展面板的 **从 VSIX 安装…**。构建、安装与市场发布互相独立；脚本不执行安装或发布。
 
-## GitHub Release
+## 本地打包与安装
 
-1. 核实 [第三方授权和版权声明](../THIRD_PARTY_NOTICES.md)。确认可公开分发后，再推送源码或上传 VSIX。
-2. 用 `package.json` 中的版本从待发布源码运行 `npm run package`。依照 [验收清单](TESTING.md) 安装生成的 VSIX、重载并验证扩展；不要上传旧版本的构建产物。
-3. 推送源码后，在 GitHub 创建与同一提交对应的 `v<版本>` Release，上传 `dist/xhs-reader-<版本>.vsix` 为附件。`dist/` 不提交到 Git，也无需发布到 VS Code Marketplace。
-4. 发布后，用未登录 GitHub 的浏览器确认 README 中的 Releases 链接能打开，且可从该版本的 **Assets** 下载 `.vsix`。
+1. 修改 `package.json` 的 `version`，例如 `0.2.0`。打包读取当前工作区，不需要先提交或打标签。
+2. 执行 `npm run package`。脚本运行检查和测试，生成并审查 `dist/xhs-reader-版本号.vsix`。
+3. 在 VS Code 扩展面板选择 **⋯ → 从 VSIX 安装…**，选择新安装包并重载。用 [验收清单](TESTING.md) 检查侧栏、搜索和阅读流程。
+
+## GitHub Release（可选）
+
+1. 在 [更新日志](../CHANGELOG.md) 中添加本次发布的版本与变更说明，确保源码版本、标签和 VSIX 版本一致。
+2. 从准备发布的提交构建并安装验收。在 GitHub 为该提交创建 `v版本号` 标签与 Release，将对应 VSIX 上传到 **Assets**；无需提交 `dist/` 或发布到 VS Code Marketplace。
+3. 发布后从 **Assets** 下载 VSIX，确认版本和文件正确。
 
 ## 验证范围
 

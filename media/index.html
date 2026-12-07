@@ -10,7 +10,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <header class="app-header">
+    <header id="app-header" class="app-header">
       <nav id="list-nav" class="view-nav" aria-label="阅读视图">
         <button id="feed-tab" class="nav-button active" type="button" aria-current="page">发现</button>
         <button id="search-tab" class="nav-button" type="button">搜索</button>
@@ -21,20 +21,27 @@
           <button id="note-prev" class="quiet-button" type="button" disabled>上一篇</button>
           <button id="note-next" class="quiet-button" type="button" disabled>下一篇</button>
         </nav>
-        <button id="refresh" class="icon-button" type="button" title="刷新当前列表" aria-label="刷新当前列表">↻</button>
+        <button id="open-source" class="icon-button open-source-button" type="button" title="在浏览器打开原文" aria-label="在浏览器打开原文" hidden>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v10h10V8M10 3h3v3M7 9l6-6"></path></svg>
+        </button>
+        <button id="refresh" class="icon-button refresh-button" type="button" title="刷新当前列表" aria-label="刷新当前列表"><span aria-hidden="true">↻</span></button>
         <button id="login-button" class="quiet-button" type="button">登录</button>
         <details id="account-menu" class="account-menu" hidden>
           <summary id="account-toggle" class="account-toggle" aria-label="账号选项" title="账号选项">⋯</summary>
           <div class="account-popover"><button id="session-button" class="account-action" type="button">退出登录</button></div>
         </details>
       </div>
+      <span id="refresh-status" class="refresh-status" role="status" aria-live="polite" aria-atomic="true"></span>
     </header>
     <div id="feed-controls">
-      <form id="search-form" class="search-form" hidden>
+      <form id="search-form" class="search-form" role="search" aria-label="搜索笔记" hidden>
         <label class="sr-only" for="keyword">搜索关键词</label>
-        <div class="search-line"><input id="keyword" type="search" placeholder="搜一搜感兴趣的事" maxlength="200" autocomplete="off"><button class="primary-button" type="submit">搜索</button></div>
+        <div class="search-line">
+          <input id="keyword" type="search" placeholder="搜索笔记" maxlength="200" autocomplete="off">
+          <button class="search-submit" type="submit" title="搜索（Enter）" aria-label="搜索笔记"><span aria-hidden="true" class="search-icon"></span></button>
+        </div>
         <div class="search-filters">
-          <label>排序<select id="sort"><option value="general">综合</option><option value="popularity_descending">最热</option><option value="time_descending">最新</option></select></label>
+          <label>排序<select id="sort"><option value="general">综合</option><option value="popularity_descending">热门</option><option value="time_descending">最新</option></select></label>
           <label>类型<select id="note-type"><option value="0">全部</option><option value="1">视频</option><option value="2">图文</option></select></label>
         </div>
       </form>
@@ -42,26 +49,25 @@
     </div>
     <main id="main-content" tabindex="-1">
       <section id="feed-view" aria-label="笔记列表">
-        <div class="section-heading"><h1 id="list-heading">发现笔记</h1><span id="list-caption" class="muted">文字优先 · 图片按需</span></div>
+        <div class="section-heading list-heading"><h1 id="list-heading">发现笔记</h1><span id="list-caption" class="muted"></span></div>
         <div id="list-status" class="status-message" role="status" aria-live="polite"></div>
         <div id="note-list" class="note-list"></div>
-        <div id="list-empty" class="empty-state"><h2>从一篇笔记开始</h2><p>登录后阅读发现、搜索与作者笔记。<br>封面默认关闭，专注文字。</p><button id="empty-login" class="primary-button" type="button">登录小红书</button></div>
+        <div id="list-empty" class="empty-state"><h2>需要登录</h2><p>登录后可浏览和搜索笔记。</p><button id="empty-login" class="quiet-button" type="button">登录小红书</button></div>
         <div id="list-bottom" class="list-bottom" role="status" aria-live="polite" hidden></div>
         <button id="list-more" class="more-button" type="button" hidden>加载更多笔记</button>
       </section>
       <section id="note-view" aria-label="笔记详情" hidden>
-        <div class="detail-toolbar"><span class="eyebrow">笔记阅读</span><button id="open-source" class="quiet-button" type="button">在浏览器打开 ↗</button></div>
         <div id="detail-content"></div>
         <section id="comments-section" class="comments-section" aria-labelledby="comments-heading" hidden>
-          <div class="section-heading"><h2 id="comments-heading">评论</h2><span class="muted">按需翻页</span></div>
+          <div class="section-heading"><h2 id="comments-heading">评论</h2></div>
           <div id="comments-status" class="status-message" role="status" aria-live="polite"></div>
           <div id="comment-list"></div>
           <button id="comments-more" class="more-button" type="button" hidden>加载评论</button>
         </section>
       </section>
     </main>
-    <footer class="reader-footer">只读浏览 · 不加载外部页面</footer>
   </div>
+  <div id="note-title-hint" class="note-title-hint" aria-hidden="true" hidden></div>
   <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
   <dialog id="image-dialog" class="image-dialog" aria-labelledby="image-title" aria-describedby="image-status">
     <div class="image-dialog-toolbar"><h2 id="image-title"></h2><button id="image-close" class="icon-button" type="button" aria-label="关闭图片">×</button></div>
@@ -70,7 +76,7 @@
     <div class="image-dialog-navigation"><button id="image-prev" class="quiet-button" type="button">← 上一张</button><button id="image-next" class="quiet-button" type="button">下一张 →</button></div>
   </dialog>
   <dialog id="login-dialog" aria-labelledby="login-title" aria-describedby="login-description">
-    <div class="dialog-heading"><div><span class="eyebrow">连接你的阅读</span><h2 id="login-title">登录小红书</h2></div><button id="login-close" class="icon-button" type="button" aria-label="关闭登录窗口">×</button></div>
+    <div class="dialog-heading"><h2 id="login-title">登录小红书</h2><button id="login-close" class="icon-button" type="button" aria-label="关闭登录窗口">×</button></div>
     <p id="login-description" class="muted">登录信息仅交给本地扩展处理，不在页面中保存。</p>
     <div class="login-tabs" role="tablist" aria-label="登录方式">
       <button id="qr-tab" type="button" role="tab" aria-selected="true" aria-controls="qr-panel" class="login-tab active">扫码登录</button>

@@ -2,7 +2,7 @@
   "name": "xhs-reader",
   "displayName": "xhs reader",
   "description": "在 VS Code 中阅读小红书：推荐、搜索、笔记和评论，图片按需加载。",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "local-tools",
   "license": "MIT",
   "repository": {

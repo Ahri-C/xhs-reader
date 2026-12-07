@@ -88,6 +88,7 @@ for (const field of ['xsec_token', 'xsecToken']) {
       const expected = callerToken || 'detail-token';
       assert.equal(detail.xsecToken, expected);
       assert.equal(new URL(detail.url).searchParams.get('xsec_token'), expected);
+      assert.equal(detail.comments, undefined);
     }
   });
 }

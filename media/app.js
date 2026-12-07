@@ -8,6 +8,8 @@
   const ITEM_LIMIT = 400;
   let requestId = 0;
   let noticeTimer;
+  let refreshedList;
+  let refreshStatusTimer;
   let sessionRevision = 0;
   let noteRevision = 0;
   let modalRevision = 0;
@@ -18,11 +20,13 @@
   let loginTab = 'qr';
   let lastLoginFocus;
   let cookieBusy = false;
+  let searchAfterLogin = null;
   let noteEventsAllowed = true;
   let noteOpening = null;
   let notePaging = null;
   let listObserver = null;
   let listObservation = 0;
+  let titleHintOwner;
   let imageControlId = 0;
   let imageViewRevision = 0;
   let activePreview = null;
@@ -31,7 +35,7 @@
   const imageControls = new Set();
 
   function emptyList(generation = 0) {
-    return { notes: [], cursor: '', page: 0, busy: false, generation, error: '', loaded: false, scroll: 0, autoPaused: false };
+    return { notes: [], cursor: '', page: 0, busy: false, refreshing: false, generation, error: '', refreshError: '', loaded: false, scroll: 0, autoPaused: false };
   }
 
   const state = {
@@ -61,7 +65,7 @@
         const error = new Error('请求超时，请稍后手动重试。');
         error.kind = 'timeout';
         reject(error);
-      }, command === 'openNote' ? 65000 : 35000);
+      }, 35000);
       pending.set(id, { resolve, reject, timer });
       try {
         vscode.postMessage({ id, command, args });
@@ -102,14 +106,19 @@
   function safeUrl(value, media = true) {
     try {
       const url = new URL(text(value));
-      const domains = media ? ['xhscdn.com', 'xiaohongshu.com'] : ['xiaohongshu.com'];
-      const allowed = domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`));
+      const allowed = media
+        ? ['xhscdn.com', 'xiaohongshu.com'].some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))
+        : url.hostname === 'www.xiaohongshu.com' && url.protocol === 'https:';
       if (!allowed || url.username || url.password || url.port || !['https:', 'http:'].includes(url.protocol)) return '';
       url.protocol = 'https:';
       return url.href;
     } catch (_) {
       return '';
     }
+  }
+
+  function currentSourceUrl() {
+    return state.mode === 'note' && state.hasCookie ? safeUrl(state.detail?.url, false) : '';
   }
 
   function errorText(error) {
@@ -152,6 +161,40 @@
     if (returnFocus && wasOpen && !menu.hidden) $('account-toggle').focus({ preventScroll: true });
   }
 
+  function renderRefresh() {
+    const button = $('refresh');
+    const status = $('refresh-status');
+    const { list } = state;
+    const visible = state.mode === 'feed';
+    const refreshing = visible && list.refreshing;
+    const failed = visible && Boolean(list.refreshError);
+    const label = failed ? '重试刷新当前列表' : '刷新当前列表';
+    button.hidden = !visible;
+    // Keep keyboard focus on the control during refresh; the click handler guards activation.
+    button.disabled = !state.initialized || (list.busy && !refreshing);
+    button.setAttribute('aria-disabled', String(button.disabled || refreshing));
+    button.dataset.refreshState = refreshing ? 'pending' : '';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    const message = refreshing ? '正在刷新…' : visible && list === refreshedList ? '已刷新' : '';
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function clearRefreshFeedback() {
+    clearTimeout(refreshStatusTimer);
+    refreshedList = undefined;
+  }
+
+  function showRefreshComplete(list) {
+    clearRefreshFeedback();
+    refreshedList = list;
+    refreshStatusTimer = setTimeout(() => {
+      if (refreshedList !== list) return;
+      refreshedList = undefined;
+      renderRefresh();
+    }, 1800);
+  }
+
   function updateShell() {
     document.body.classList.toggle('note-mode', state.mode === 'note');
     $('list-nav').hidden = state.mode === 'note';
@@ -159,8 +202,8 @@
     $('feed-view').hidden = state.mode === 'note';
     $('note-view').hidden = state.mode !== 'note';
     $('note-back').hidden = state.mode !== 'note';
-    $('refresh').hidden = state.mode === 'note';
-    $('refresh').disabled = !state.initialized || state.list.busy;
+    $('open-source').hidden = !currentSourceUrl();
+    renderRefresh();
     $('login-button').hidden = state.hasCookie || state.mode === 'note';
     $('account-menu').hidden = !state.hasCookie || state.mode === 'note';
     if ($('account-menu').hidden) closeAccountMenu();
@@ -186,36 +229,44 @@
       else tab.removeAttribute('aria-current');
     }
     $('list-heading').textContent = state.view === 'author' ? '作者笔记' : state.view === 'search' ? '搜索结果' : '发现笔记';
-    $('list-caption').textContent = state.view === 'search' && state.query.keyword ? `“${state.query.keyword}”` : '文字优先 · 图片按需';
+    $('list-caption').textContent = state.view === 'search' && state.query.keyword ? `“${state.query.keyword}”` : '';
   }
 
   function renderEmpty() {
     const empty = $('list-empty');
     const list = state.list;
-    empty.hidden = list.notes.length > 0 || list.busy;
+    empty.hidden = !state.initialized || list.notes.length > 0 || list.busy || Boolean(list.error || list.refreshError);
+    if (empty.hidden) return;
     const heading = empty.querySelector('h2');
     const description = empty.querySelector('p');
     $('empty-login').hidden = state.hasCookie;
     if (!state.hasCookie) {
-      heading.textContent = '从一篇笔记开始';
-      description.textContent = '登录后阅读发现、搜索与作者笔记。封面默认关闭，专注文字。';
-    } else if (list.error) {
-      heading.textContent = '这次没能读到笔记';
-      description.textContent = '请使用顶部刷新或重新搜索。不会自动重试或连续请求。';
-    } else if (state.view === 'search' && !state.query.keyword) {
-      heading.textContent = '想读些什么？';
-      description.textContent = '输入关键词，选择排序与笔记类型后搜索。';
+      heading.textContent = '需要登录';
+      description.textContent = '登录后可浏览和搜索笔记。';
+    } else if (state.view === 'search') {
+      if (!state.query.keyword) {
+        heading.textContent = '搜索笔记';
+        description.textContent = '输入关键词后按 Enter。';
+      } else if (list.loaded) {
+        heading.textContent = '未找到匹配的笔记';
+        description.textContent = '试试其他关键词，或将类型改为「全部」。';
+      } else {
+        heading.textContent = '还没有搜索结果';
+        description.textContent = '按 Enter 提交搜索，或点击顶部的刷新按钮。';
+      }
     } else {
-      heading.textContent = list.loaded ? '暂时没有笔记' : '准备阅读';
-      description.textContent = list.loaded ? '试试其他关键词，或稍后手动刷新。' : state.initialized ? '点击顶部刷新读取笔记。' : '正在连接阅读器。';
+      heading.textContent = list.loaded ? '暂无笔记' : '尚未加载笔记';
+      description.textContent = '点击顶部的刷新按钮。';
     }
   }
 
-  function metrics(note, { detail = false } = {}) {
+  function metrics(note, { detail = false, likesOnly = false } = {}) {
     const row = element('div', detail ? 'note-metrics detail-metrics' : 'note-metrics');
-    for (const [value, label] of [[note.likedCount, '赞'], [note.collectedCount, '收藏'], [note.commentCount, '评论']]) {
-      const display = text(value).trim() ? count(value) : '—';
-      row.append(element('span', '', `${display} ${label}`));
+    const values = [[note.likedCount, '赞'], [note.collectedCount, '收藏'], [note.commentCount, '评论']];
+    for (const [value, label] of likesOnly ? values.slice(0, 1) : values) {
+      const available = Boolean(text(value).trim());
+      if (!detail && !available) continue;
+      row.append(element('span', '', `${available ? count(value) : '—'} ${label}`));
     }
     return row;
   }
@@ -285,44 +336,107 @@
     }
   }
 
-  function createCard(note) {
-    const card = element('article', 'note-card');
-    const top = element('div', 'note-topline');
-    const author = button(text(note.author).trim() || '未知作者', 'author-button', () => showAuthor(note.authorId, note.author));
-    author.disabled = !note.authorId;
-    author.title = '查看作者笔记';
-    top.append(author, element('span', 'type-label', note.type === 'video' ? '视频' : '图文'));
-    const title = button(text(note.title) || '无标题笔记', 'note-title', async () => {
+  function hideTitleHint(owner = titleHintOwner) {
+    if (!owner || owner !== titleHintOwner) return;
+    titleHintOwner = undefined;
+    const hint = $('note-title-hint');
+    hint.hidden = true;
+    hint.textContent = '';
+  }
+
+  function showTitleHint(label) {
+    if (state.mode !== 'feed' || !label.isConnected || !(label.scrollHeight > label.clientHeight)) {
+      hideTitleHint(label);
+      return;
+    }
+    titleHintOwner = label;
+    const hint = $('note-title-hint');
+    hint.textContent = label.textContent;
+    hint.hidden = false;
+    const { top, bottom } = label.getBoundingClientRect();
+    const height = hint.offsetHeight;
+    const headerBottom = $('app-header').getBoundingClientRect().bottom;
+    const lowest = Math.max(headerBottom, window.innerHeight - height - 4);
+    const preferred = bottom + 4 <= lowest ? bottom + 4 : top - height - 4;
+    hint.style.top = `${Math.max(headerBottom, Math.min(preferred, lowest))}px`;
+  }
+
+  function createNoteRow(note) {
+    const row = element('article', 'note-row');
+    const authorName = text(note.author).trim() || '未知作者';
+    const titleText = text(note.title).trim() || '无标题笔记';
+    const isVideo = note.type === 'video';
+    const title = button('', 'note-title', async () => {
       title.disabled = true;
       try { await openNote(note); }
       finally { if (title.isConnected) title.disabled = !note.id; }
     });
     title.disabled = !note.id;
-    card.append(top, title);
+    title.dataset.noteId = text(note.id);
+    title.setAttribute('aria-label', `${titleText}（${isVideo ? '视频' : '图文'}）`);
+    const icon = element('span', isVideo ? 'note-kind video-kind' : 'note-kind');
+    icon.setAttribute('aria-hidden', 'true');
+    const label = element('span', 'note-title-label', titleText);
+    title.append(icon, label);
+    title.addEventListener('mouseenter', () => showTitleHint(label));
+    title.addEventListener('mouseleave', () => hideTitleHint(label));
+    title.addEventListener('focus', () => { if (title.matches(':focus-visible')) showTitleHint(label); });
+    title.addEventListener('blur', () => hideTitleHint(label));
+
+    const author = note.authorId
+      ? button(authorName, 'author-button', () => showAuthor(note.authorId, note.author))
+      : element('span', 'author-button', authorName);
+    author.title = note.authorId ? `查看 ${authorName} 的笔记` : authorName;
+    const metadata = element('div', 'note-row-meta');
+    metadata.append(author);
+    row.append(title, metadata);
+
+    const counts = metrics(note, { likesOnly: state.view === 'feed' });
+    if (counts.children.length) metadata.append(counts);
+
     const coverUrl = safeUrl(note.cover);
-    if (coverUrl) card.append(imageButton([coverUrl], 0, '查看封面', `${text(note.title, '笔记')}的封面`, 'list'));
-    card.append(metrics(note));
-    return card;
+    if (coverUrl) {
+      const cover = imageButton([coverUrl], 0, '查看封面', `${titleText}的封面`, 'list');
+      const trigger = cover.querySelector('button');
+      trigger.title = '查看封面';
+      const glyph = element('span', 'cover-icon');
+      glyph.setAttribute('aria-hidden', 'true');
+      trigger.replaceChildren(glyph, element('span', 'sr-only', '查看封面'));
+      metadata.append(cover);
+    }
+
+    return row;
   }
 
-  function renderList() {
-    cleanupImages('list');
+  function renderList(redrawCards = true) {
+    if (redrawCards) {
+      hideTitleHint();
+      cleanupImages('list');
+      $('note-list').replaceChildren(...state.list.notes.map(createNoteRow));
+    }
     updateShell();
-    $('note-list').replaceChildren(...state.list.notes.map(createCard));
     renderEmpty();
     const list = state.list;
     const atLimit = list.page >= PAGE_LIMIT || list.notes.length >= ITEM_LIMIT;
-    const message = list.error || (list.busy ? (list.notes.length ? '正在加载下一页…' : '正在读取笔记…') : atLimit ? '已到本次阅读上限，可刷新重新阅读。' : '');
-    setStatus('list-status', message, Boolean(list.error));
+    const retryFirstPage = !list.loaded && Boolean(list.error || list.refreshError);
+    // First-page feedback belongs above the list; pagination feedback stays beside its retry button.
+    const firstPageError = !list.notes.length && (list.refreshError || list.error);
+    const loadingFirstPage = !list.loaded && list.busy && !list.refreshing;
+    const status = list.refreshError ? '刷新失败' : state.view === 'search' ? '搜索失败' : '加载失败';
+    const loading = state.view === 'search' ? '正在搜索…' : '正在加载笔记…';
+    setStatus('list-status', firstPageError ? `${status}：${firstPageError}` : loadingFirstPage ? loading : '', Boolean(firstPageError));
     $('note-list').setAttribute('aria-busy', String(list.busy));
     const automatic = typeof IntersectionObserver === 'function';
-    $('list-more').hidden = !state.hasCookie || !listHasMore(list) || (automatic && !list.error && !list.autoPaused);
+    $('list-more').hidden = !state.hasCookie || (!retryFirstPage && (!listHasMore(list) || (automatic && !list.error && !list.refreshError && !list.autoPaused)));
     $('list-more').disabled = list.busy;
-    $('list-more').textContent = list.busy ? '加载中…' : list.error ? '重试加载这一页' : '加载更多笔记';
+    $('list-more').textContent = list.busy ? '加载中…' : retryFirstPage && state.view === 'search' ? '重试搜索'
+      : list.error || retryFirstPage ? '重试加载' : '加载更多笔记';
     $('list-bottom').hidden = !state.hasCookie || !list.loaded || !list.notes.length;
-    $('list-bottom').textContent = list.busy ? '正在加载下一批…' : list.error ? '下一批加载失败，请手动重试。'
-      : atLimit ? '已到本次阅读上限，可刷新重新阅读。' : !hasCursor(list.cursor) ? '没有更多笔记了。'
-      : list.autoPaused ? '自动加载已暂停，可手动继续。' : automatic ? '下滑加载更多' : '可加载更多笔记';
+    const bottom = list.refreshError ? '刷新失败，已保留原列表。'
+      : list.busy && !list.refreshing ? '正在加载更多笔记…' : list.error ? `加载失败：${list.error}`
+      : atLimit ? '已达加载上限。' : !hasCursor(list.cursor) ? '没有更多笔记了。'
+      : list.autoPaused ? '已暂停自动加载。' : '';
+    setStatus('list-bottom', bottom, Boolean(list.error || list.refreshError));
     watchListBottom();
   }
 
@@ -339,7 +453,7 @@
     const observation = listObservation;
     const canLoad = () => observation === listObservation && state.initialized && state.hasCookie &&
       state.mode === 'feed' && state.view === view && state.lists[view] === list &&
-      listHasMore(list) && !list.busy && !list.error && !list.autoPaused;
+      listHasMore(list) && !list.busy && !list.error && !list.refreshError && !list.autoPaused;
     if (typeof IntersectionObserver !== 'function' || !canLoad()) return;
     listObserver = new IntersectionObserver((entries) => {
       if (canLoad() && entries.some((entry) => entry.target === $('list-bottom') && entry.isIntersecting)) {
@@ -353,48 +467,62 @@
     state.lists[view] = emptyList(state.lists[view].generation + 1);
   }
 
-  async function loadList(reset = false, view = state.view, { fromNote = false } = {}) {
+  async function loadList(refresh = false, view = state.view, { fromNote = false } = {}) {
     const noteSource = state.detailSource;
-    const noteAllowed = fromNote && !reset && state.mode === 'note' && noteSource &&
+    const noteAllowed = fromNote && !refresh && state.mode === 'note' && noteSource &&
       noteSource.view === view && state.lists[view] === noteSource.list;
     if (fromNote && !noteAllowed) return;
     if (!state.hasCookie || (state.mode !== 'feed' && !noteAllowed)) { if (!fromNote) renderList(); return; }
-    if (reset) resetList(view);
     const list = state.lists[view];
-    if (list.busy || list.page >= PAGE_LIMIT || list.notes.length >= ITEM_LIMIT || (list.loaded && !hasCursor(list.cursor))) return;
-    if (view === 'search' && !state.query.keyword) { renderList(); return; }
+    if (list.busy || (!refresh && list.loaded && !listHasMore(list))) return;
+    if (view === 'search' && !state.query.keyword) return;
     const generation = list.generation;
     const revision = sessionRevision;
     // A response belongs to its original tab, even after switching tabs or opening a note.
     // Identity rejects replaced queries/accounts; generation also invalidates unload.
     const isCurrent = () => state.lists[view] === list && list.generation === generation && revision === sessionRevision && state.hasCookie;
-    const renderCurrent = () => { if (state.view === view) renderList(); };
-    const nextPage = list.page + 1;
-    const previousLength = list.notes.length;
-    const previousCursor = list.cursor;
+    const nextPage = refresh ? 1 : list.page + 1;
+    const previousNotes = refresh ? [] : list.notes;
+    const previousCursor = refresh ? '' : list.cursor;
     const command = view === 'author' ? 'userNotes' : view === 'search' ? 'search' : 'feed';
     const args = command === 'search'
       ? { ...state.query, page: nextPage }
-      : command === 'userNotes' ? { userId: state.author.userId, cursor: list.cursor } : { cursor: list.cursor };
+      : command === 'userNotes' ? { userId: state.author.userId, cursor: previousCursor } : { cursor: previousCursor };
+    if (refresh && refreshedList === list) clearRefreshFeedback();
     list.busy = true;
-    list.error = '';
-    renderCurrent();
-    if (reset && state.view === view) window.scrollTo(0, 0);
+    list.refreshing = refresh;
+    list.refreshError = '';
+    if (!refresh) list.error = '';
+    if (state.view === view) renderList(false);
     try {
       const result = await rpc(command, args);
       if (!isCurrent()) return;
-      list.notes = mergeUnique(list.notes, result && result.notes);
-      list.cursor = result && result.cursor;
-      list.page = nextPage;
-      list.loaded = true;
-      // Stop automatic chaining if a page makes no progress; explicit retry remains available.
-      list.autoPaused = list.notes.length === previousLength ||
-        (view !== 'search' && hasCursor(list.cursor) && list.cursor === previousCursor);
+      // Commit refresh as a new list only on success; old detail sources then expire.
+      if (refresh) resetList(view);
+      const updated = state.lists[view];
+      if (refresh && state.mode === 'note' && state.view === view) updated.scroll = list.scroll;
+      updated.notes = mergeUnique(previousNotes, result && result.notes);
+      updated.cursor = result && result.cursor;
+      updated.page = nextPage;
+      updated.loaded = true;
+      updated.autoPaused = updated.notes.length === previousNotes.length ||
+        (view !== 'search' && hasCursor(updated.cursor) && updated.cursor === previousCursor);
+      updated.busy = false;
+      if (state.view === view) {
+        if (refresh && state.mode === 'feed') showRefreshComplete(updated);
+        renderList();
+        if (refresh && state.mode === 'feed') window.scrollTo(0, 0);
+      }
     } catch (error) {
       if (!isCurrent()) return;
-      list.error = errorText(error);
-    } finally {
-      if (isCurrent()) { list.busy = false; renderCurrent(); }
+      if (refresh) list.refreshError = errorText(error);
+      else list.error = errorText(error);
+      list.busy = false;
+      list.refreshing = false;
+      if (state.view === view) {
+        renderList(false);
+        if (refresh && list.notes.length && state.mode === 'feed') notify(`刷新失败，已保留原列表：${list.refreshError}`);
+      }
     }
   }
 
@@ -413,14 +541,21 @@
     const keyword = $('keyword').value.trim();
     if (!keyword) { $('keyword').focus(); notify('请输入搜索关键词。'); return; }
     state.query = { keyword, sort: $('sort').value, noteType: Number($('note-type').value) };
-    switchView('search');
-    if (!state.hasCookie) { resetList(); renderList(); openLogin(); return; }
-    void loadList(true);
+    resetList('search');
+    if (state.view === 'search') renderList();
+    else switchView('search');
+    window.scrollTo(0, 0);
+    if (!state.hasCookie) {
+      searchAfterLogin = state.query;
+      openLogin();
+      return;
+    }
+    void loadList();
   }
 
   function showAuthor(userId, nickname) {
     if (!userId) return;
-    if (state.mode === 'note') backToList();
+    if (state.mode === 'note') backToList({ locateNote: false });
     state.listScroll = window.scrollY;
     if (state.view !== 'author') state.previousView = state.view;
     state.view = 'author';
@@ -694,11 +829,11 @@
   }
 
   function renderDetail() {
+    hideTitleHint();
     updateShell();
     stopMedia();
     $('detail-content').replaceChildren();
     $('comments-section').hidden = !state.detail || !state.hasCookie;
-    $('open-source').hidden = !state.detail || !safeUrl(state.detail.url, false);
     if (!state.detail || !state.hasCookie) {
       $('comment-list').replaceChildren();
       $('comments-heading').textContent = '评论';
@@ -706,7 +841,7 @@
       $('comment-list').setAttribute('aria-busy', 'false');
       $('comments-more').hidden = true;
       const empty = element('div', 'empty-state');
-      empty.append(element('h2', '', state.hasCookie ? '等待一篇笔记' : '登录后继续阅读'), element('p', '', state.hasCookie ? '请返回列表重新打开笔记，以当前账号继续阅读。' : '登录信息已清除。请登录后重新打开笔记。'));
+      empty.append(element('h2', '', state.hasCookie ? '笔记未打开' : '需要登录'), element('p', '', state.hasCookie ? '返回列表后重新打开笔记。' : '登录后返回列表，再打开这篇笔记。'));
       if (!state.hasCookie) empty.append(button('登录小红书', 'primary-button', openLogin));
       $('detail-content').append(empty);
       return;
@@ -738,10 +873,12 @@
     renderComments();
   }
 
-  function backToList() {
+  function backToList({ locateNote = true } = {}) {
     closeAccountMenu();
     noteOpening = null;
     notePaging = null;
+    const source = state.detailSource;
+    const noteId = locateNote && source?.view === state.view && source.list === state.list ? text(state.detail?.id) : '';
     state.detailSource = null;
     const revision = ++noteRevision;
     noteEventsAllowed = false;
@@ -755,6 +892,13 @@
     $('comment-list').replaceChildren();
     renderList();
     window.scrollTo(0, state.listScroll);
+    const title = noteId && [...$('note-list').querySelectorAll('.note-title')].find(node => node.dataset.noteId === noteId);
+    if (title) {
+      const headerBottom = $('app-header').getBoundingClientRect().bottom;
+      const { top, bottom } = title.getBoundingClientRect();
+      if (top < headerBottom || bottom > window.innerHeight) window.scrollTo(0, window.scrollY + top - headerBottom - 8);
+      title.focus({ preventScroll: true });
+    }
     void rpc('closeNote').catch((error) => { if (revision === noteRevision) notify(errorText(error)); });
   }
 
@@ -768,7 +912,7 @@
       state.author = source.author;
       state.previousView = source.previousView;
     }
-    state.detailSource = note && state.list.notes.some((item) => text(item.id) === text(note.id))
+    state.detailSource = (!source || validSource) && note && state.list.notes.some((item) => text(item.id) === text(note.id))
       ? { view: state.view, list: state.list } : null;
     state.mode = 'note';
     state.detailGeneration++;
@@ -939,6 +1083,7 @@
 
   function applySession(hasCookie) {
     closeAccountMenu();
+    clearRefreshFeedback();
     noteOpening = null;
     notePaging = null;
     noteEventsAllowed = false;
@@ -970,12 +1115,22 @@
   }
 
   function closeLogin() {
+    searchAfterLogin = null;
     $('cookie-input').value = '';
     modalRevision++;
     if (!$('login-dialog').open) return;
     stopQr();
     $('login-dialog').close();
     if (lastLoginFocus && lastLoginFocus.isConnected) lastLoginFocus.focus({ preventScroll: true });
+  }
+
+  function finishLogin(message) {
+    const query = searchAfterLogin;
+    closeLogin();
+    notify(message);
+    if (state.hasCookie && state.mode === 'feed' && state.view === 'search' && query === state.query) {
+      void loadList();
+    }
   }
 
   function chooseLoginTab(tab) {
@@ -994,6 +1149,7 @@
 
   function openLogin() {
     if ($('login-dialog').open) return;
+    hideTitleHint();
     lastLoginFocus = document.activeElement;
     modalRevision++;
     $('cookie-input').value = '';
@@ -1048,8 +1204,7 @@
     }
     if (data.status === 'success') {
       if (!state.hasCookie) { sessionRevision++; applySession(true); }
-      closeLogin();
-      notify('已登录，开始阅读。');
+      finishLogin('已登录，开始阅读。');
     } else if (data.status === 'error' || data.status === 'cancelled') {
       qrActive = false;
       $('qr-art').replaceChildren(element('span', 'muted', '二维码已失效'));
@@ -1070,8 +1225,11 @@
     setStatus('cookie-status', '正在交给本地扩展保存…');
     try {
       const result = await rpc('importCookie', { text: cookie });
-      if (revision === sessionRevision && result && result.hasCookie) { sessionRevision++; applySession(true); }
-      if (generation === modalRevision && $('login-dialog').open) { closeLogin(); notify('登录信息已保存。'); }
+      if (revision === sessionRevision && result?.hasCookie) { sessionRevision++; applySession(true); }
+      if (generation === modalRevision && $('login-dialog').open) {
+        if (result?.hasCookie && state.hasCookie) finishLogin('登录信息已保存。');
+        else setStatus('cookie-status', '登录状态已变化，请重新登录。', true);
+      }
     } catch (_) {
       // Never echo an import error that might contain the submitted credential.
       if (generation === modalRevision && $('login-dialog').open) setStatus('cookie-status', '保存失败。请检查 Cookie 格式与有效性后重新粘贴。', true);
@@ -1109,7 +1267,10 @@
   window.addEventListener('click', (event) => {
     if (!$('account-menu').contains(event.target)) closeAccountMenu();
   });
+  window.addEventListener('scroll', () => hideTitleHint(), { passive: true });
+  window.addEventListener('resize', () => hideTitleHint());
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') hideTitleHint();
     if (event.key === 'Escape' && $('account-menu').open) {
       event.preventDefault();
       closeAccountMenu(true);
@@ -1133,13 +1294,25 @@
   $('search-tab').addEventListener('click', () => switchView('search'));
   $('author-back').addEventListener('click', () => switchView(state.previousView));
   $('search-form').addEventListener('submit', (event) => { event.preventDefault(); submitSearch(); });
-  $('refresh').addEventListener('click', () => { if (!state.hasCookie) openLogin(); else void loadList(true); });
+  $('refresh').addEventListener('click', () => {
+    if (!state.initialized || state.mode !== 'feed' || state.list.busy) return;
+    if (!state.hasCookie) openLogin();
+    else if (state.view === 'search' && !state.query.keyword) {
+      $('keyword').focus({ preventScroll: true });
+      notify('请输入关键词并提交搜索。');
+    } else void loadList(true);
+  });
   $('list-more').addEventListener('click', () => { void loadList(); });
   $('comments-more').addEventListener('click', () => { void loadComments(); });
   $('empty-login').addEventListener('click', openLogin);
   $('login-close').addEventListener('click', closeLogin);
   $('login-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeLogin(); });
-  $('login-dialog').addEventListener('close', () => { $('cookie-input').value = ''; if (qrActive) stopQr(); });
+  $('login-dialog').addEventListener('close', () => {
+    if ($('login-dialog').open) return;
+    searchAfterLogin = null;
+    $('cookie-input').value = '';
+    if (qrActive) stopQr();
+  });
   $('qr-tab').addEventListener('click', () => { if (loginTab !== 'qr') chooseLoginTab('qr'); });
   $('manual-tab').addEventListener('click', () => chooseLoginTab('manual'));
   $('qr-restart').addEventListener('click', () => { void startQr(); });
@@ -1154,7 +1327,7 @@
   }
   $('cookie-form').addEventListener('submit', saveCookie);
   $('open-source').addEventListener('click', () => {
-    const url = state.detail && safeUrl(state.detail.url, false);
+    const url = currentSourceUrl();
     if (url) void rpc('openExternal', { url }).catch((error) => notify(errorText(error)));
   });
   $('session-button').addEventListener('click', async () => {
@@ -1187,6 +1360,7 @@
     for (const request of pending.values()) clearTimeout(request.timer);
     pending.clear();
     clearTimeout(noticeTimer);
+    clearRefreshFeedback();
   });
 
   async function init() {

@@ -201,7 +201,6 @@ class XhsClient {
       tags: Array.isArray(card.tag_list) ? card.tag_list.map(tag => text(tag?.name)).filter(Boolean) : [],
       images: detailImages(card),
       videoUrl: video, ipLocation: text(card.ip_location ?? card.ipLocation),
-      comments: [], commentsCursor: '', commentsHasMore: false,
     };
   }
 
